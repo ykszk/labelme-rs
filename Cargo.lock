@@ -1497,7 +1497,7 @@ checksum = "17ab85f84ca42c5ec520e6f3c9966ba1fd62909ce260f8837e248857d2560509"
 
 [[package]]
 name = "labelme-rs"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -1572,7 +1572,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "lmrs"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "actix-web",
  "anyhow",
@@ -1601,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "lmrspy"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "labelme-rs",
  "lmrs",
@@ -2918,7 +2918,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "clap",
  "clap_mangen",

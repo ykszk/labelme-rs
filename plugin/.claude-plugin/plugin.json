@@ -1,6 +1,6 @@
 {
   "name": "lmrs",
-  "version": "0.15.2",
+  "version": "0.15.3",
   "description": "Work with labelme annotations using the lmrs CLI",
   "author": {
     "name": "Yuki Suzuki"
