@@ -1,6 +1,7 @@
 use pyo3::prelude::*;
 
-#[pyclass]
+// `subclass` lets the Python wrapper in lmrspy/__init__.py subclass it
+#[pyclass(subclass)]
 struct Validator {
     rules: Vec<String>,
     asts: Vec<lmrs::Expr>,

@@ -11,4 +11,4 @@ class Validator(_Validator):
         return super().validate_jsons(json_str)
 
     def validate_json_file(self, filename: Union[str, Path]):
-        return super().validate_json_file(filename)
+        return super().validate_json(str(filename))
