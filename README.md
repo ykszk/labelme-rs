@@ -170,6 +170,12 @@ TL == TR
 BL == BR
 ```
 
+Quote labels that are not plain words (e.g. containing `-`, spaces or non-ASCII characters) with `'` or `"`:
+```
+'C2-C3' > 0
+"第2 頸椎" == 1
+```
+
 ## shapeshift
 Change shape type (`c2p`: circle to point, `p2p`: polygon to point).
 

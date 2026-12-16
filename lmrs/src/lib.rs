@@ -37,7 +37,14 @@ pub enum CmpOp {
 }
 
 pub fn parser() -> impl Parser<char, Expr, Error = Simple<char>> {
-    let ident = text::ident().padded();
+    // Labels that are not plain identifiers can be quoted: 'C2-C3' or "C2-C3"
+    let quoted = |q: char| {
+        just(q)
+            .ignore_then(filter(move |c: &char| *c != q).repeated().at_least(1))
+            .then_ignore(just(q))
+            .collect::<String>()
+    };
+    let ident = text::ident().or(quoted('\'')).or(quoted('"')).padded();
 
     let expr = recursive(|expr| {
         let int = text::int(10)
@@ -365,6 +372,32 @@ pub fn merge(left: &mut jzon::JsonValue, right: jzon::JsonValue) {
             left.insert(&key, r_value);
         }
     }
+}
+
+#[test]
+fn test_quoted_ident() {
+    let vars_owned: Vec<(String, isize)> = vec![
+        ("C2-C3".into(), 3),
+        ("TL".into(), 5),
+        ("TR".into(), 2),
+        ("第2 頸椎".into(), 4),
+        ("it's".into(), 1),
+    ];
+    let vars: Vec<(&String, isize)> = vars_owned.iter().map(|(k, v)| (k, *v)).collect();
+    let ev = |rule: &str| eval(&parser().parse(rule).unwrap(), &vars);
+    assert_eq!(ev("'C2-C3'"), Ok(3));
+    assert_eq!(ev("\"C2-C3\" == 3"), Ok(1));
+    assert_eq!(ev("TL-TR"), Ok(3), "unquoted hyphen is subtraction");
+    assert_eq!(ev("'TL'-'TR'"), Ok(3));
+    assert_eq!(ev("'第2 頸椎' > 0"), Ok(1));
+    assert_eq!(ev("\"it's\""), Ok(1));
+    assert_eq!(ev("-'C2-C3' * 2"), Ok(-6));
+    assert!(parser().parse("'' == 0").is_err(), "empty name");
+    assert!(parser().parse("'C2-C3 == 0").is_err(), "unclosed quote");
+    assert!(
+        parser().parse("'C2-C3\" == 0").is_err(),
+        "mismatched quotes"
+    );
 }
 
 #[test]
