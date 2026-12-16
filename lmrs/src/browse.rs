@@ -364,6 +364,25 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn test_config_toml() {
+        let default = Config::default();
+        let text = toml::to_string(&default).unwrap();
+        let loaded: Config = toml::from_str(&text).unwrap();
+        assert_eq!(toml::to_string(&loaded).unwrap(), text, "round trip");
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("lmrs_browse.toml"),
+            "# comment\n[server]\naddress = \"0.0.0.0\"\nport = 9000\n\n[svg]\nradius = 3\nline_width = 1\n",
+        )
+        .unwrap();
+        let config = load_config(dir.path()).unwrap().unwrap();
+        assert_eq!(config.server.port, 9000);
+        assert_eq!(config.svg.radius, 3);
+        assert_eq!(config.svg.resize, None);
+    }
+
+    #[actix_web::test]
     async fn test_browse_template_nav() {
         let templates = get_templates();
         let mut context = tera::Context::new();
