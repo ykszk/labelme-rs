@@ -66,7 +66,7 @@ TL == TR
 BL == BR
 ```
 
-Quote labels that are not plain ASCII words with `'` or `"`, e.g. `'C2-C3' > 0`; unquoted `C2-C3` means C2 minus C3.
+`#` starts a comment (whole line or after a rule) and blank lines are ignored. Quote labels that are not plain ASCII words with `'` or `"`, e.g. `'C2-C3' > 0`; unquoted `C2-C3` means C2 minus C3.
 
 Use them with `validate` (report) or `filter -r` (keep valid lines).
 

@@ -52,7 +52,7 @@ pub fn parser() -> impl Parser<char, Expr, Error = Simple<char>> {
             .padded();
 
         let atom = int
-            .or(expr.delimited_by(just('('), just(')')))
+            .or(expr.delimited_by(just('('), just(')')).padded())
             .or(ident.map(Expr::Var));
 
         let op = |c| just(c).padded();
@@ -96,7 +96,12 @@ pub fn parser() -> impl Parser<char, Expr, Error = Simple<char>> {
             .foldl(|a, (op, b)| Expr::Cmp(Box::new(a), op, Box::new(b)))
     });
 
-    expr.then_ignore(end())
+    // `#` starts a comment that runs to the end of the line. A `#` inside a quoted name does not.
+    let comment = just('#').then(any().repeated()).ignored();
+
+    expr.padded()
+        .then_ignore(comment.or_not())
+        .then_ignore(end())
 }
 
 pub fn eval<'a>(expr: &'a Expr, vars: &Vec<(&'a String, isize)>) -> Result<isize, (isize, isize)> {
@@ -133,10 +138,16 @@ pub fn eval<'a>(expr: &'a Expr, vars: &Vec<(&'a String, isize)>) -> Result<isize
     }
 }
 
+/// Load rules from a file, one rule per line.
+/// Blank lines and lines starting with `#` are skipped.
 pub fn load_rules(filename: &Path) -> std::io::Result<Vec<String>> {
     let rules: Vec<String> = BufReader::new(File::open(filename)?)
         .lines()
         .map_while(Result::ok)
+        .filter(|line| {
+            let line = line.trim();
+            !line.is_empty() && !line.starts_with('#')
+        })
         .collect();
     Ok(rules)
 }
@@ -398,6 +409,30 @@ fn test_quoted_ident() {
         parser().parse("'C2-C3\" == 0").is_err(),
         "mismatched quotes"
     );
+}
+
+#[test]
+fn test_comment() {
+    let vars_owned: Vec<(String, isize)> = vec![("TL".into(), 1), ("C#2".into(), 2)];
+    let vars: Vec<(&String, isize)> = vars_owned.iter().map(|(k, v)| (k, *v)).collect();
+    let ev = |rule: &str| eval(&parser().parse(rule).unwrap(), &vars);
+    assert_eq!(ev("TL > 0 # top left"), Ok(1));
+    assert_eq!(ev("TL > 0#no space"), Ok(1));
+    assert_eq!(ev("(TL) == 1 #"), Ok(1));
+    assert_eq!(ev(" ( TL + 1 ) * 2 == 4 "), Ok(1));
+    assert_eq!(ev("'C#2' == 2 # quoted # is part of the name"), Ok(1));
+    assert!(parser().parse("# only a comment").is_err());
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rules.txt");
+    std::fs::write(
+        &path,
+        "# header\nTL > 0 # inline\n\n   # indented\nTL == 1\n",
+    )
+    .unwrap();
+    let rules = load_rules(&path).unwrap();
+    assert_eq!(rules, vec!["TL > 0 # inline", "TL == 1"]);
+    assert!(parse_rules(&rules).is_ok());
 }
 
 #[test]

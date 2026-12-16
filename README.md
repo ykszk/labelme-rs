@@ -170,6 +170,12 @@ TL == TR
 BL == BR
 ```
 
+`#` starts a comment, and blank lines are ignored:
+```
+# vertebral corners
+TL == TR  # left and right must match
+```
+
 Quote labels that are not plain words (e.g. containing `-`, spaces or non-ASCII characters) with `'` or `"`:
 ```
 'C2-C3' > 0
