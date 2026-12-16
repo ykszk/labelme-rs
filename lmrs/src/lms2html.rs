@@ -17,7 +17,7 @@ pub fn cmd(args: CmdArgs) -> Result<()> {
     }
 
     let mut templates = tera::Tera::default();
-    templates.autoescape_on(vec![]);
+    templates.autoescape_on(Vec::<&str>::new());
     templates.add_raw_templates(vec![
         ("catalog.html", include_str!("templates/catalog.html")),
         ("img.html", include_str!("templates/img.html")),

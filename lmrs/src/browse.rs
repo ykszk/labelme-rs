@@ -333,7 +333,7 @@ pub fn cmd(mut args: CmdArgs) -> Result<()> {
 
 fn get_templates() -> tera::Tera {
     let mut templates = tera::Tera::default();
-    templates.autoescape_on(vec![]);
+    templates.autoescape_on(Vec::<&str>::new());
     templates
         .add_raw_templates(vec![(
             "browse_id.jinja",
@@ -361,6 +361,24 @@ mod tests {
             label_colors: LabelColorsHex::new(),
             templates,
         }
+    }
+
+    #[actix_web::test]
+    async fn test_browse_template_nav() {
+        let templates = get_templates();
+        let mut context = tera::Context::new();
+        context.insert("title", "t");
+        context.insert("svg", "<svg></svg>");
+        let html = templates.render("browse_id.jinja", &context).unwrap();
+        assert!(html.contains("<svg></svg>"), "svg is not escaped");
+        assert!(!html.contains("Prev") && !html.contains("Next"));
+        assert!(html.contains(r#"<a href="/">Up</a>"#));
+
+        context.insert("prev_id", "a");
+        context.insert("next_id", "b");
+        let html = templates.render("browse_id.jinja", &context).unwrap();
+        assert!(html.contains(r#"<a href="/browse/a">Prev</a>"#));
+        assert!(html.contains(r#"<a href="/browse/b">Next</a>"#));
     }
 
     #[actix_web::test]
