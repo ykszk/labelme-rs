@@ -36,19 +36,25 @@ pub enum CmpOp {
     NotEq,
 }
 
-pub fn parser() -> impl Parser<char, Expr, Error = Simple<char>> {
+pub fn parser<'src>() -> impl Parser<'src, &'src str, Expr, extra::Err<Rich<'src, char>>> + Clone {
     // Labels that are not plain identifiers can be quoted: 'C2-C3' or "C2-C3"
     let quoted = |q: char| {
-        just(q)
-            .ignore_then(filter(move |c: &char| *c != q).repeated().at_least(1))
-            .then_ignore(just(q))
-            .collect::<String>()
+        any()
+            .filter(move |c: &char| *c != q)
+            .repeated()
+            .at_least(1)
+            .to_slice()
+            .delimited_by(just(q), just(q))
     };
-    let ident = text::ident().or(quoted('\'')).or(quoted('"')).padded();
+    let ident = text::ascii::ident()
+        .or(quoted('\''))
+        .or(quoted('"'))
+        .map(String::from)
+        .padded();
 
     let expr = recursive(|expr| {
         let int = text::int(10)
-            .map(|s: String| Expr::Num(s.parse().unwrap()))
+            .map(|s: &str| Expr::Num(s.parse().unwrap()))
             .padded();
 
         let atom = int
@@ -59,41 +65,39 @@ pub fn parser() -> impl Parser<char, Expr, Error = Simple<char>> {
 
         let unary = op('-')
             .repeated()
-            .then(atom)
-            .foldr(|_op, rhs| Expr::Neg(Box::new(rhs)));
+            .foldr(atom, |_op, rhs| Expr::Neg(Box::new(rhs)));
 
-        let product = unary
-            .clone()
-            .then(
-                op('*')
-                    .to(Expr::Mul as fn(_, _) -> _)
-                    .then(unary)
-                    .repeated(),
-            )
-            .foldl(|lhs, (op, rhs)| op(Box::new(lhs), Box::new(rhs)));
+        let product = unary.clone().foldl(
+            op('*')
+                .to(Expr::Mul as fn(_, _) -> _)
+                .then(unary)
+                .repeated(),
+            |lhs, (op, rhs)| op(Box::new(lhs), Box::new(rhs)),
+        );
 
-        let sum = product
-            .clone()
-            .then(
-                op('+')
-                    .to(Expr::Add as fn(_, _) -> _)
-                    .or(op('-').to(Expr::Sub as fn(_, _) -> _))
-                    .then(product)
-                    .repeated(),
-            )
-            .foldl(|lhs, (op, rhs)| op(Box::new(lhs), Box::new(rhs)));
+        let sum = product.clone().foldl(
+            choice((
+                op('+').to(Expr::Add as fn(_, _) -> _),
+                op('-').to(Expr::Sub as fn(_, _) -> _),
+            ))
+            .then(product)
+            .repeated(),
+            |lhs, (op, rhs)| op(Box::new(lhs), Box::new(rhs)),
+        );
 
-        let cmp_op = just("==".to_string())
-            .to(CmpOp::Eq)
-            .or(just("!=".to_string()).to(CmpOp::NotEq))
-            .or(just("<=".to_string()).to(CmpOp::LE))
-            .or(just("<".to_string()).to(CmpOp::LT))
-            .or(just(">=".to_string()).to(CmpOp::GE))
-            .or(just(">".to_string()).to(CmpOp::GT));
+        let cmp_op = choice((
+            just("==").to(CmpOp::Eq),
+            just("!=").to(CmpOp::NotEq),
+            just("<=").to(CmpOp::LE),
+            just("<").to(CmpOp::LT),
+            just(">=").to(CmpOp::GE),
+            just(">").to(CmpOp::GT),
+        ));
 
         sum.clone()
-            .then(cmp_op.then(sum).repeated())
-            .foldl(|a, (op, b)| Expr::Cmp(Box::new(a), op, Box::new(b)))
+            .foldl(cmp_op.then(sum).repeated(), |a, (op, b)| {
+                Expr::Cmp(Box::new(a), op, Box::new(b))
+            })
     });
 
     // `#` starts a comment that runs to the end of the line. A `#` inside a quoted name does not.
@@ -166,7 +170,10 @@ pub enum ParseError {
 /// assert!(ast.is_err());
 /// ```
 pub fn parse_rules(rules: &[String]) -> Result<Vec<Expr>, ParseError> {
-    let asts: Result<Vec<_>, _> = rules.iter().map(|r| parser().parse(r.clone())).collect();
+    let asts: Result<Vec<_>, _> = rules
+        .iter()
+        .map(|r| parser().parse(r.as_str()).into_result())
+        .collect();
     asts.map_err(|parse_errs| {
         let errs: Vec<_> = parse_errs
             .into_iter()
@@ -395,7 +402,7 @@ fn test_quoted_ident() {
         ("it's".into(), 1),
     ];
     let vars: Vec<(&String, isize)> = vars_owned.iter().map(|(k, v)| (k, *v)).collect();
-    let ev = |rule: &str| eval(&parser().parse(rule).unwrap(), &vars);
+    let ev = |rule: &str| eval(&parser().parse(rule).into_result().unwrap(), &vars);
     assert_eq!(ev("'C2-C3'"), Ok(3));
     assert_eq!(ev("\"C2-C3\" == 3"), Ok(1));
     assert_eq!(ev("TL-TR"), Ok(3), "unquoted hyphen is subtraction");
@@ -403,10 +410,16 @@ fn test_quoted_ident() {
     assert_eq!(ev("'第2 頸椎' > 0"), Ok(1));
     assert_eq!(ev("\"it's\""), Ok(1));
     assert_eq!(ev("-'C2-C3' * 2"), Ok(-6));
-    assert!(parser().parse("'' == 0").is_err(), "empty name");
-    assert!(parser().parse("'C2-C3 == 0").is_err(), "unclosed quote");
     assert!(
-        parser().parse("'C2-C3\" == 0").is_err(),
+        parser().parse("'' == 0").into_result().is_err(),
+        "empty name"
+    );
+    assert!(
+        parser().parse("'C2-C3 == 0").into_result().is_err(),
+        "unclosed quote"
+    );
+    assert!(
+        parser().parse("'C2-C3\" == 0").into_result().is_err(),
         "mismatched quotes"
     );
 }
@@ -415,13 +428,13 @@ fn test_quoted_ident() {
 fn test_comment() {
     let vars_owned: Vec<(String, isize)> = vec![("TL".into(), 1), ("C#2".into(), 2)];
     let vars: Vec<(&String, isize)> = vars_owned.iter().map(|(k, v)| (k, *v)).collect();
-    let ev = |rule: &str| eval(&parser().parse(rule).unwrap(), &vars);
+    let ev = |rule: &str| eval(&parser().parse(rule).into_result().unwrap(), &vars);
     assert_eq!(ev("TL > 0 # top left"), Ok(1));
     assert_eq!(ev("TL > 0#no space"), Ok(1));
     assert_eq!(ev("(TL) == 1 #"), Ok(1));
     assert_eq!(ev(" ( TL + 1 ) * 2 == 4 "), Ok(1));
     assert_eq!(ev("'C#2' == 2 # quoted # is part of the name"), Ok(1));
-    assert!(parser().parse("# only a comment").is_err());
+    assert!(parser().parse("# only a comment").into_result().is_err());
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rules.txt");
@@ -433,6 +446,103 @@ fn test_comment() {
     let rules = load_rules(&path).unwrap();
     assert_eq!(rules, vec!["TL > 0 # inline", "TL == 1"]);
     assert!(parse_rules(&rules).is_ok());
+}
+
+#[test]
+fn test_parser_cases() {
+    // Expected ASTs (Debug output), or None for rules that must be rejected
+    let cases: &[(&str, Option<&str>)] = &[
+        ("TL > 0", Some("Cmp(Var(\"TL\"), GT, Num(0))")),
+        ("TL == TR", Some("Cmp(Var(\"TL\"), Eq, Var(\"TR\"))")),
+        ("BL==BR", Some("Cmp(Var(\"BL\"), Eq, Var(\"BR\"))")),
+        (
+            "TL - TR == 0",
+            Some("Cmp(Sub(Var(\"TL\"), Var(\"TR\")), Eq, Num(0))"),
+        ),
+        (
+            "TL-TR==0",
+            Some("Cmp(Sub(Var(\"TL\"), Var(\"TR\")), Eq, Num(0))"),
+        ),
+        ("-TL", Some("Neg(Var(\"TL\"))")),
+        ("--TL", Some("Neg(Neg(Var(\"TL\")))")),
+        ("- - TL", Some("Neg(Neg(Var(\"TL\")))")),
+        (
+            "-(TL + 1) * 2",
+            Some("Mul(Neg(Add(Var(\"TL\"), Num(1))), Num(2))"),
+        ),
+        ("1 + 2 * 3", Some("Add(Num(1), Mul(Num(2), Num(3)))")),
+        ("(1 + 2) * 3", Some("Mul(Add(Num(1), Num(2)), Num(3))")),
+        ("2 * 3 * 4", Some("Mul(Mul(Num(2), Num(3)), Num(4))")),
+        ("1 - 2 - 3", Some("Sub(Sub(Num(1), Num(2)), Num(3))")),
+        (
+            "1 < 2 < 3",
+            Some("Cmp(Cmp(Num(1), LT, Num(2)), LT, Num(3))"),
+        ),
+        ("a != b", Some("Cmp(Var(\"a\"), NotEq, Var(\"b\"))")),
+        ("a <= b", Some("Cmp(Var(\"a\"), LE, Var(\"b\"))")),
+        ("a >= b", Some("Cmp(Var(\"a\"), GE, Var(\"b\"))")),
+        ("a < b", Some("Cmp(Var(\"a\"), LT, Var(\"b\"))")),
+        ("a > b", Some("Cmp(Var(\"a\"), GT, Var(\"b\"))")),
+        (" ( TL ) == 1 ", Some("Cmp(Var(\"TL\"), Eq, Num(1))")),
+        ("(TL)==1", Some("Cmp(Var(\"TL\"), Eq, Num(1))")),
+        ("((TL))", Some("Var(\"TL\")")),
+        ("'C2-C3' > 0", Some("Cmp(Var(\"C2-C3\"), GT, Num(0))")),
+        ("\"C2-C3\" == 1", Some("Cmp(Var(\"C2-C3\"), Eq, Num(1))")),
+        ("'第2 頸椎' > 0", Some("Cmp(Var(\"第2 頸椎\"), GT, Num(0))")),
+        ("\"it's\"", Some("Var(\"it's\")")),
+        ("'C#2' == 2 # c", Some("Cmp(Var(\"C#2\"), Eq, Num(2))")),
+        ("TL > 0 # comment", Some("Cmp(Var(\"TL\"), GT, Num(0))")),
+        ("TL > 0#c", Some("Cmp(Var(\"TL\"), GT, Num(0))")),
+        ("TL #", Some("Var(\"TL\")")),
+        ("_a1 == 0", Some("Cmp(Var(\"_a1\"), Eq, Num(0))")),
+        ("a_b == 0", Some("Cmp(Var(\"a_b\"), Eq, Num(0))")),
+        ("0", Some("Num(0)")),
+        ("007", None),
+        ("12345", Some("Num(12345)")),
+        ("a = b", None),
+        ("a ==", None),
+        ("== a", None),
+        ("''", None),
+        ("'abc", None),
+        ("'abc\"", None),
+        ("a b", None),
+        ("1a", None),
+        ("TL >", None),
+        ("(TL", None),
+        ("TL)", None),
+        ("# only", None),
+        (
+            "a == b == c",
+            Some("Cmp(Cmp(Var(\"a\"), Eq, Var(\"b\")), Eq, Var(\"c\"))"),
+        ),
+        ("a <> b", None),
+        ("a =< b", None),
+        ("-", None),
+        ("a * -b", Some("Mul(Var(\"a\"), Neg(Var(\"b\")))")),
+        ("a--b", Some("Sub(Var(\"a\"), Neg(Var(\"b\")))")),
+        ("頸椎 > 0", None),
+        ("a頸 > 0", None),
+        ("TL\t>\t0", Some("Cmp(Var(\"TL\"), GT, Num(0))")),
+        ("\tTL > 0", Some("Cmp(Var(\"TL\"), GT, Num(0))")),
+        (
+            "TL > 0\t# tab comment",
+            Some("Cmp(Var(\"TL\"), GT, Num(0))"),
+        ),
+        ("TL >", None),
+        ("1 + -2", Some("Add(Num(1), Neg(Num(2)))")),
+        ("9223372036854775807", Some("Num(9223372036854775807)")),
+        ("- 3", Some("Neg(Num(3))")),
+        ("(-3)", Some("Neg(Num(3))")),
+        ("", None),
+    ];
+    for (rule, expected) in cases {
+        let got = parser()
+            .parse(rule)
+            .into_result()
+            .ok()
+            .map(|ast| format!("{ast:?}"));
+        assert_eq!(got.as_deref(), *expected, "rule: {rule:?}");
+    }
 }
 
 #[test]
